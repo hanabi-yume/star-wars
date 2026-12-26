@@ -1,0 +1,114 @@
+name: iOS 12 IPA
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kiberbus/card-wars-source
+          ref: bf9ff7d0ea74c9ead8ec46791d2c25cf9cabd904
+      - name: iOS 12 changes
+        run: |
+          mkdir -p ios && touch ios/.gdignore
+          cat > ios/patch.py <<'END'
+          import re
+          def sub(p,a,b):
+              s=open(p).read(); assert re.search(a,s,re.S),(p,a)
+              open(p,'w').write(re.sub(a,lambda m:b,s,count=1,flags=re.S))
+          sub('project.godot',r'"4\.7", "GL','"4.4", "GL')
+          open('project.godot','a').write('\n[debug]\n\nfile_logging/enable_file_logging=true\n')
+          sub('scripts/net/bug_report.gd',r'static var _logger.*?(?=## The last lines of the log as one)','static var _lines := PackedStringArray()\nstatic var _mutex := Mutex.new()\n\n\nstatic func install() -> void:\n\tpass\n\n\n')
+          sub('scripts/patch_loader.gd',r'func _init\(\) -> void:\n','func _init() -> void:\n\tvar art := OS.get_executable_path().get_base_dir().path_join("art.pck")\n\tif FileAccess.file_exists(art):\n\t\tProjectSettings.load_resource_pack(art, false)\n')
+          sub('scripts/net/updater.gd',r'return SYSTEMS\.has\(OS\.get_name\(\)\) and OS\.has_feature\("template"\)','return false')
+          END
+          cat > ios/art.py <<'END'
+          import struct,sys,os
+          src,out=sys.argv[1:]
+          f=open(src,'rb')
+          assert f.read(4)==b'GDPC'
+          ver,_,_,_,flags=struct.unpack('<5I',f.read(20))
+          base,diroff=struct.unpack('<2Q',f.read(16))
+          assert ver>=3 and not flags&1
+          f.seek(diroff)
+          n=struct.unpack('<I',f.read(4))[0]
+          items=[]
+          for _ in range(n):
+              l=struct.unpack('<I',f.read(4))[0]
+              p=f.read(l).rstrip(b'\0').decode().removeprefix('res://')
+              o,s=struct.unpack('<2Q',f.read(16)); f.read(20)
+              items.append((p,o,s))
+          k=0
+          for p,o,s in items:
+              if not p.startswith(('assets/','.godot/imported/')) or p.startswith('assets/fonts/'): continue
+              d=os.path.join(out,p); os.makedirs(os.path.dirname(d),exist_ok=True)
+              f.seek(base+o if flags&2 else o); open(d,'wb').write(f.read(s)); k+=1
+          print('files',k)
+          END
+          cat > ios/pack.gd <<'END'
+          extends SceneTree
+          func _init() -> void:
+          	var args := OS.get_cmdline_user_args()
+          	var p := PCKPacker.new()
+          	p.pck_start(args[1])
+          	_add(p, args[0], "")
+          	p.flush()
+          	quit()
+
+          func _add(p: PCKPacker, root: String, rel: String) -> void:
+          	var d := DirAccess.open(root.path_join(rel))
+          	d.include_hidden = true
+          	for f in d.get_files():
+          		p.add_file("res://" + rel.path_join(f), root.path_join(rel).path_join(f))
+          	for s in d.get_directories():
+          		_add(p, root, rel.path_join(s))
+          END
+          cat > export_presets.cfg <<'END'
+          [preset.0]
+          name="iOS"
+          platform="iOS"
+          runnable=true
+          export_filter="all_resources"
+          include_filter="*.json"
+          exclude_filter="tests/*,tools/*,rl_training/*,ios/*"
+          export_path=""
+
+          [preset.0.options]
+          application/bundle_identifier="local.cardwars.ios12"
+          application/app_store_team_id="0000000000"
+          application/min_ios_version="12.0"
+          application/export_project_only=true
+          architectures/arm64=true
+          END
+          python3 ios/patch.py
+      - name: Godot 4.4.1
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/4.4.1-stable
+          curl -fsSLo g.zip $B/Godot_v4.4.1-stable_macos.universal.zip && unzip -q g.zip
+          curl -fsSLo t.tpz $B/Godot_v4.4.1-stable_export_templates.tpz
+          T="$HOME/Library/Application Support/Godot/export_templates/4.4.1.stable"
+          mkdir -p "$T" && unzip -qj t.tpz templates/ios.zip templates/version.txt -d "$T"
+      - name: Art from the official build
+        run: |
+          curl -fsSLo o.ipa https://github.com/kiberbus/card-wars/releases/download/v0.4.0/CardWars-iOS.ipa
+          unzip -qj o.ipa 'Payload/*.app/CardWars.pck' -d /tmp/o
+          python3 ios/art.py /tmp/o/CardWars.pck /tmp/art
+          G=$PWD/Godot.app/Contents/MacOS/Godot
+          $G --headless --path . -s ios/pack.gd -- /tmp/art /tmp/art.pck
+      - name: Build unsigned IPA
+        run: |
+          G=$PWD/Godot.app/Contents/MacOS/Godot
+          rm -f o.ipa t.tpz g.zip
+          $G --headless --import
+          mkdir -p /tmp/xc
+          $G --headless --export-release iOS /tmp/xc/CardWars.ipa
+          xcodebuild -project /tmp/xc/CardWars.xcodeproj -scheme CardWars -configuration Release \
+            -sdk iphoneos -derivedDataPath /tmp/dd IPHONEOS_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload && cp -R /tmp/dd/Build/Products/Release-iphoneos/CardWars.app Payload/
+          cp /tmp/art.pck Payload/CardWars.app/
+          zip -qr CardWars-iOS12.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CardWars-iOS12
+          path: CardWars-iOS12.ipa

@@ -22,6 +22,10 @@ jobs:
           sub('scripts/net/bug_report.gd',r'static var _logger.*?(?=## The last lines of the log as one)','static var _lines := PackedStringArray()\nstatic var _mutex := Mutex.new()\n\n\nstatic func install() -> void:\n\tpass\n\n\n')
           sub('scripts/patch_loader.gd',r'func _init\(\) -> void:\n','func _init() -> void:\n\tvar art := OS.get_executable_path().get_base_dir().path_join("art.pck")\n\tif FileAccess.file_exists(art):\n\t\tProjectSettings.load_resource_pack(art, false)\n')
           sub('scripts/net/updater.gd',r'return SYSTEMS\.has\(OS\.get_name\(\)\) and OS\.has_feature\("template"\)','return false')
+          # Card picture cache: keep the 60 most recently used.
+          p='scripts/ui/card_view.gd'
+          sub(p,r'\treturn _tex_cache\[id\]\n','\tvar tex: Texture2D = _tex_cache[id]\n\t_tex_cache.erase(id)  # move to the end: used last\n\t_tex_cache[id] = tex\n\t_trim()\n\treturn tex\n\n\nstatic func _trim() -> void:\n\twhile _tex_cache.size() > 60:\n\t\tvar old: String = _tex_cache.keys()[0]\n\t\t_tex_cache.erase(old)\n\t\t_upright_cache.erase(old)\n')
+          sub(p,r'_tex_cache\[id\] = upright\(id, tex if tex != null else load\(path\)\)\n','_tex_cache[id] = upright(id, tex if tex != null else load(path))\n\t_trim()\n')
           open('scripts/patch_loader.gd','a').write('''
           func _ready() -> void:
           \tvar timer := Timer.new()
@@ -102,7 +106,8 @@ jobs:
           			img.get_format(), img.get_data().slice(img.get_mipmap_offset(1)))
           	var small := PortableCompressedTexture2D.new()
           	small.keep_compressed_buffer = true
-          	small.create_from_image(half, PortableCompressedTexture2D.COMPRESSION_MODE_LOSSY, false, 0.9)
+          	half.compress(Image.COMPRESS_ETC2)
+          	small.create_from_image(half, PortableCompressedTexture2D.COMPRESSION_MODE_ETC2)
           	small.size_override = full
           	ResourceSaver.save(small, path)
 

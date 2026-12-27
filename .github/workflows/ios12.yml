@@ -107,6 +107,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
           mkdir Payload && cp -R /tmp/dd/Build/Products/Release-iphoneos/CardWars.app Payload/
           cp /tmp/art.pck Payload/CardWars.app/
+          printf '<plist version="1.0"><dict><key>application-identifier</key><string>local.cardwars.ios12</string></dict></plist>' > /tmp/e.plist
+          codesign -f -s - --entitlements /tmp/e.plist Payload/CardWars.app
           zip -qr CardWars-iOS12.ipa Payload
       - uses: actions/upload-artifact@v4
         with:

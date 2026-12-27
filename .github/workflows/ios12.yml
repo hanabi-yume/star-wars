@@ -17,6 +17,7 @@ jobs:
               s=open(p).read(); assert re.search(a,s,re.S),(p,a)
               open(p,'w').write(re.sub(a,lambda m:b,s,count=1,flags=re.S))
           sub('project.godot',r'"4\.7", "GL','"4.4", "GL')
+          open('project.godot','a').write('\n[application]\n\nrun/max_fps=30\n')
           open('project.godot','a').write('\n[debug]\n\nfile_logging/enable_file_logging=true\n')
           sub('scripts/net/bug_report.gd',r'static var _logger.*?(?=## The last lines of the log as one)','static var _lines := PackedStringArray()\nstatic var _mutex := Mutex.new()\n\n\nstatic func install() -> void:\n\tpass\n\n\n')
           sub('scripts/patch_loader.gd',r'func _init\(\) -> void:\n','func _init() -> void:\n\tvar art := OS.get_executable_path().get_base_dir().path_join("art.pck")\n\tif FileAccess.file_exists(art):\n\t\tProjectSettings.load_resource_pack(art, false)\n')
@@ -59,9 +60,43 @@ jobs:
           	var d := DirAccess.open(root.path_join(rel))
           	d.include_hidden = true
           	for f in d.get_files():
-          		p.add_file("res://" + rel.path_join(f), root.path_join(rel).path_join(f))
+          		var path := root.path_join(rel).path_join(f)
+          		if f.ends_with(".ctex"):
+          			_shrink(path)
+          		p.add_file("res://" + rel.path_join(f), path)
           	for s in d.get_directories():
           		_add(p, root, rel.path_join(s))
+
+          # Halve the pixels of big textures. The header keeps the original size, so the layout does not change.
+          func _shrink(path: String) -> void:
+          	var data := FileAccess.get_file_as_bytes(path)
+          	var kind := data.decode_u32(36)
+          	var size := data.decode_u16(40) * data.decode_u16(42)
+          	if (kind != 1 and kind != 2) or size < 250000:
+          		return
+          	if data.decode_u32(44) > 0:  # has mipmaps: drop the largest level
+          		var top := data.slice(0, 52)
+          		top.encode_u16(40, data.decode_u16(40) / 2)
+          		top.encode_u16(42, data.decode_u16(42) / 2)
+          		top.encode_u32(44, data.decode_u32(44) - 1)
+          		top.append_array(data.slice(56 + data.decode_u32(52)))
+          		FileAccess.open(path, FileAccess.WRITE).store_buffer(top)
+          		return
+          	var img := Image.new()
+          	var bytes := data.slice(56, 56 + data.decode_u32(52))
+          	var err := img.load_png_from_buffer(bytes) if kind == 1 else img.load_webp_from_buffer(bytes)
+          	if err != OK:
+          		return
+          	img.convert(data.decode_u32(48))
+          	img.resize(img.get_width() / 2, img.get_height() / 2, Image.INTERPOLATE_LANCZOS)
+          	var out := img.save_webp_to_buffer(true, 0.9)
+          	var head := data.slice(0, 56)
+          	head.encode_u32(36, 2)
+          	head.encode_u16(40, img.get_width())
+          	head.encode_u16(42, img.get_height())
+          	head.encode_u32(52, out.size())
+          	head.append_array(out)
+          	FileAccess.open(path, FileAccess.WRITE).store_buffer(head)
           END
           cat > export_presets.cfg <<'END'
           [preset.0]

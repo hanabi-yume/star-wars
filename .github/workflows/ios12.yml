@@ -104,9 +104,11 @@ jobs:
           $G --headless --export-release iOS /tmp/xc/CardWars.ipa
           xcodebuild -project /tmp/xc/CardWars.xcodeproj -scheme CardWars -configuration Release \
             -sdk iphoneos -derivedDataPath /tmp/dd IPHONEOS_DEPLOYMENT_TARGET=12.0 \
+            OTHER_LDFLAGS='$(inherited) -weak_framework Metal -weak_framework QuartzCore -weak_framework UIKit -weak_framework AVFoundation' \
             CODE_SIGNING_ALLOWED=NO build
           mkdir Payload && cp -R /tmp/dd/Build/Products/Release-iphoneos/CardWars.app Payload/
           cp /tmp/art.pck Payload/CardWars.app/
+          nm -m Payload/CardWars.app/CardWars | grep MTLCaptureDescriptor || true
           printf '<plist version="1.0"><dict><key>application-identifier</key><string>local.cardwars.ios12</string></dict></plist>' > /tmp/e.plist
           codesign -f -s - --entitlements /tmp/e.plist Payload/CardWars.app
           zip -qr CardWars-iOS12.ipa Payload

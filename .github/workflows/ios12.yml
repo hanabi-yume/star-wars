@@ -22,6 +22,25 @@ jobs:
           sub('scripts/net/bug_report.gd',r'static var _logger.*?(?=## The last lines of the log as one)','static var _lines := PackedStringArray()\nstatic var _mutex := Mutex.new()\n\n\nstatic func install() -> void:\n\tpass\n\n\n')
           sub('scripts/patch_loader.gd',r'func _init\(\) -> void:\n','func _init() -> void:\n\tvar art := OS.get_executable_path().get_base_dir().path_join("art.pck")\n\tif FileAccess.file_exists(art):\n\t\tProjectSettings.load_resource_pack(art, false)\n')
           sub('scripts/net/updater.gd',r'return SYSTEMS\.has\(OS\.get_name\(\)\) and OS\.has_feature\("template"\)','return false')
+          open('scripts/patch_loader.gd','a').write('''
+          func _ready() -> void:
+          \tvar timer := Timer.new()
+          \ttimer.wait_time = 1.0
+          \ttimer.autostart = true
+          \ttimer.process_mode = Node.PROCESS_MODE_ALWAYS
+          \ttimer.timeout.connect(func() -> void:
+          \t\tvar scene := get_tree().current_scene
+          \t\tprint("MEM %s tex=%d video=%d nodes=%d objects=%d res=%d view=%s scene=%s" % [
+          \t\t\tTime.get_time_string_from_system(),
+          \t\t\tPerformance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576,
+          \t\t\tPerformance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576,
+          \t\t\tPerformance.get_monitor(Performance.OBJECT_NODE_COUNT),
+          \t\t\tPerformance.get_monitor(Performance.OBJECT_COUNT),
+          \t\t\tPerformance.get_monitor(Performance.OBJECT_RESOURCE_COUNT),
+          \t\t\tget_viewport().get_visible_rect().size, scene.name if scene else "-"]))
+          \tadd_child(timer)
+          ''')
+          open('project.godot','a').write('\n[application]\n\nrun/flush_stdout_on_print=true\n')
           END
           cat > ios/art.py <<'END'
           import struct,sys,os

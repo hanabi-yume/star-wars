@@ -63,9 +63,29 @@ jobs:
           		var path := root.path_join(rel).path_join(f)
           		if f.ends_with(".ctex"):
           			_shrink(path)
+          		elif f.ends_with(".res") and rel.ends_with("sharp"):
+          			_shrink_card(path)
           		p.add_file("res://" + rel.path_join(f), path)
           	for s in d.get_directories():
           		_add(p, root, rel.path_join(s))
+
+          # Card pictures (900x1260, about 6 MB each in memory): drop the largest mip level.
+          func _shrink_card(path: String) -> void:
+          	PortableCompressedTexture2D.set_keep_all_compressed_buffers(true)
+          	var tex := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as PortableCompressedTexture2D
+          	if tex == null:
+          		return
+          	var img := tex.get_image()
+          	if img.get_width() * img.get_height() < 250000 or not img.has_mipmaps():
+          		return
+          	var full := Vector2(tex.get_width(), tex.get_height())
+          	var half := Image.create_from_data(img.get_width() / 2, img.get_height() / 2, true,
+          			img.get_format(), img.get_data().slice(img.get_mipmap_offset(1)))
+          	var small := PortableCompressedTexture2D.new()
+          	small.keep_compressed_buffer = true
+          	small.create_from_image(half, PortableCompressedTexture2D.COMPRESSION_MODE_LOSSY, false, 0.9)
+          	small.size_override = full
+          	ResourceSaver.save(small, path)
 
           # Halve the pixels of big textures. The header keeps the original size, so the layout does not change.
           func _shrink(path: String) -> void:
